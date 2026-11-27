@@ -1,0 +1,17 @@
+{
+  "name": "codeva-viewer-server",
+  "version": "1.0.0",
+  "description": "Signaling server for Codeva Viewer (introduces devices and relays the WebRTC handshake).",
+  "main": "server.js",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

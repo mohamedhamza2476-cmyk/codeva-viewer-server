@@ -1,0 +1,24 @@
+# Render Blueprint for the Codeva Viewer signaling server (free plan).
+# Render: New → Blueprint → pick the repo that contains this file.
+services:
+  - type: web
+    name: codeva-viewer-server
+    runtime: node
+    plan: free
+    region: frankfurt # closest Render region to Egypt / the Middle East
+    buildCommand: npm install --omit=dev --no-audit --no-fund
+    startCommand: node server.js
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: TRUST_PROXY # Render sits behind a proxy: read the real client IP for rate limiting
+        value: "1"
+      # Optional TURN relay for strict networks (mobile data / CGNAT), e.g. from metered.ca or Cloudflare:
+      # - key: TURN_URLS
+      #   value: "turn:your-turn-host:3478,turns:your-turn-host:5349"
+      # - key: TURN_USERNAME
+      #   sync: false
+      # - key: TURN_CREDENTIAL
+      #   sync: false
