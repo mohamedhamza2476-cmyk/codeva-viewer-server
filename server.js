@@ -17,6 +17,8 @@
  *   TURN_CREDENTIAL   static TURN password
  *   TURN_SECRET       coturn "static-auth-secret"     (…or this one: time-limited credentials)
  *   TURN_TTL          lifetime of time-limited credentials in seconds (default 86400)
+ *   CF_TURN_KEY_ID    Cloudflare Realtime TURN key ID     (…or Cloudflare's managed TURN,
+ *   CF_TURN_API_TOKEN Cloudflare TURN key API token        1,000 GB/month free)
  *   TRUST_PROXY       "1" to read the client IP from X-Forwarded-For (behind nginx / Render / Railway)
  */
 
@@ -75,7 +77,67 @@ function saveClaimsSoon() {
 const hashKey = (key) => crypto.createHash('sha256').update(String(key)).digest('hex');
 
 /* ----------------------------------------------------------------------------------------
- * ICE servers handed to every client on login
+ * Cloudflare managed TURN: the key stays here; we mint short-lived credentials from it and
+ * hand those to the apps. Refreshed in the background so a handed-out credential always has
+ * at least a day left.
+ * ------------------------------------------------------------------------------------- */
+const CF = {
+  keyId: process.env.CF_TURN_KEY_ID || '',
+  token: process.env.CF_TURN_API_TOKEN || '',
+  api: process.env.CF_TURN_API_BASE || 'https://rtc.live.cloudflare.com/v1/turn/keys',
+  ttl: 48 * 3600,
+  servers: null, // TURN entries (with username/credential)
+  expires: 0,
+  lastError: '',
+  busy: null,
+};
+
+function refreshCloudflareTurn(force) {
+  if (!CF.keyId || !CF.token) return Promise.resolve();
+  const fresh = CF.servers && CF.expires - Date.now() > 24 * 3600 * 1000;
+  if (fresh && !force) return Promise.resolve();
+  if (CF.busy) return CF.busy;
+  CF.busy = (async () => {
+    try {
+      const res = await fetch(`${CF.api}/${encodeURIComponent(CF.keyId)}/credentials/generate-ice-servers`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${CF.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ttl: CF.ttl }),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const body = await res.json();
+      const list = Array.isArray(body.iceServers) ? body.iceServers : body.iceServers ? [body.iceServers] : [];
+      const turn = list
+        .filter((s) => s && s.username && s.credential)
+        .map((s) => ({
+          // port 53 is blocked by browsers and would only cause a timeout
+          urls: (Array.isArray(s.urls) ? s.urls : [s.urls]).filter((u) => typeof u === 'string' && !/:53(\?|$)/.test(u)),
+          username: s.username,
+          credential: s.credential,
+        }))
+        .filter((s) => s.urls.length);
+      if (!turn.length) throw new Error('no TURN servers in response');
+      CF.servers = turn;
+      CF.expires = Date.now() + CF.ttl * 1000;
+      CF.lastError = '';
+      console.log(`[codeva] Cloudflare TURN credentials refreshed (${turn[0].urls.length} urls)`);
+    } catch (e) {
+      CF.lastError = e.message;
+      console.warn('[codeva] Cloudflare TURN refresh failed:', e.message);
+    } finally {
+      CF.busy = null;
+    }
+  })();
+  return CF.busy;
+}
+if (CF.keyId && CF.token) {
+  refreshCloudflareTurn(true);
+  setInterval(() => refreshCloudflareTurn(false), 30 * 60 * 1000).unref();
+}
+
+/* ----------------------------------------------------------------------------------------
+ * ICE servers handed to every client on login and with every new session
  * ------------------------------------------------------------------------------------- */
 function csv(v) {
   return String(v || '')
@@ -91,6 +153,7 @@ function iceServersFor(clientId) {
       ? stun
       : ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302', 'stun:stun.cloudflare.com:3478'],
   });
+  if (CF.servers && CF.expires > Date.now()) list.push(...CF.servers);
   const turn = csv(process.env.TURN_URLS);
   if (turn.length) {
     if (process.env.TURN_SECRET) {
@@ -179,6 +242,7 @@ const server = http.createServer((req, res) => {
         online: clients.size,
         sessions: sessions.size,
         uptimeSec: Math.round((now() - stats.started) / 1000),
+        turn: !!((CF.servers && CF.expires > now()) || process.env.TURN_URLS),
       })
     );
     return;
@@ -318,14 +382,16 @@ wss.on('connection', (ws, req) => {
         me.sessions.add(sid);
         host.sessions.add(sid);
         stats.totalSessions++;
+        // fresh ICE servers with every session, so long-running apps never hold expired TURN credentials
         send(host.ws, {
           t: 'incoming',
           sid,
           from: me.id,
           name: cleanText(m.name, 64) || me.name,
           platform: me.platform,
+          iceServers: iceServersFor(host.id),
         });
-        send(ws, { t: 'connect-ok', sid, hostName: host.name, hostPlatform: host.platform });
+        send(ws, { t: 'connect-ok', sid, hostName: host.name, hostPlatform: host.platform, iceServers: iceServersFor(me.id) });
         return;
       }
 

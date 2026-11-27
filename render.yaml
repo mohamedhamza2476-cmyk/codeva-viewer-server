@@ -15,7 +15,9 @@ services:
         value: "22"
       - key: TRUST_PROXY # Render sits behind a proxy: read the real client IP for rate limiting
         value: "1"
-      # Optional TURN relay for strict networks (mobile data / CGNAT), e.g. from metered.ca or Cloudflare:
+      # TURN relay for strict networks (mobile data / CGNAT) – Cloudflare Realtime TURN (1,000 GB/month free):
+      # add CF_TURN_KEY_ID and CF_TURN_API_TOKEN in the Render dashboard → Environment (secrets, server-side only).
+      # …or any other TURN provider:
       # - key: TURN_URLS
       #   value: "turn:your-turn-host:3478,turns:your-turn-host:5349"
       # - key: TURN_USERNAME

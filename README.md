@@ -12,6 +12,13 @@ between the two computers, encrypted. Passwords never reach it either.
 4. In the Codeva Viewer app: **Settings → Network → Connection server** →
    `wss://<your-service>.onrender.com` → Save.
 
+### TURN relay (recommended)
+Some networks (mobile data, CGNAT) block direct connections. Add Cloudflare's managed TURN
+(1,000 GB/month free): Cloudflare dashboard → **Realtime → TURN Server** → create a key, then in
+Render → your service → **Environment** set `CF_TURN_KEY_ID` and `CF_TURN_API_TOKEN`.
+`/health` then shows `"turn": true`. The token stays on the server; apps only receive
+short-lived credentials minted from it.
+
 Free-plan notes: the service sleeps after ~15 minutes without any connected app and takes
 ~30–60 s to wake up on the next connection (the app waits and retries automatically).
 It has no persistent disk, so ID ownership records reset when it restarts.
